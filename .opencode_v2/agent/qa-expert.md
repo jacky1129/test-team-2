@@ -1,5 +1,5 @@
 ---
-description: 三域质检专家——只做语义质检，按路径读取材料并跑机验；只检不修，只写 output/reports/ 下三类质检报告
+description: 质检专家——只做语义质检，按路径读取材料并跑机验；只检不修，只写 output/reports/ 下三类质检报告
 mode: subagent
 permission:
   read: allow
