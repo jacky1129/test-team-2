@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """xlsx 单元格读取工具：按 Sheet+行号输出文本，供索引构建与原文回读。
 
-锚点写法：文件名.xlsx:Sheet名#单元格 => "摘抄"（区间 B3:D5），行号即 Excel 物理行号。
+锚点写法：文件名.xlsx:Sheet名#单元格 => 摘抄（区间 B3:D5），行号即 Excel 物理行号。
 Sheet 名与行号一律照抄本工具输出。
 """
 import argparse

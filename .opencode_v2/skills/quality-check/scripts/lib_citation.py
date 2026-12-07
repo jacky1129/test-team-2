@@ -33,17 +33,17 @@ def preview(text, limit=80):
 
 def split_anchor(anchor):
     """按第一个 `=>` 切分锚点为位置段与摘抄段，返回 (位置段, 摘抄段, 错误信息)。
-    位置段不得含 `=>`；摘抄段可原样含 `=>`、`#`、半角双引号、竖线；
+    位置段不得含 `=>`；摘抄段取 `=>` 后至锚点结束的全部内容，可原样含 `=>`、`#`、引号、竖线；
     格式错误时前两项为 None，错误信息指明具体错在哪一环。"""
     a = anchor.strip()
     if "=>" not in a:
-        return None, None, "锚点缺少 `=>` 分隔符：应为 位置 => \"摘抄\"，且摘抄须用半角双引号包裹"
+        return None, None, "锚点缺少 `=>` 分隔符：应为 位置 => 摘抄"
     pos, quote = a.split("=>", 1)
     pos = pos.strip()
     quote = quote.strip()
-    if len(quote) < 2 or not (quote.startswith('"') and quote.endswith('"')):
-        return None, None, '摘抄段未用半角双引号包裹：`=>` 右侧应为 "摘抄"，收到：{}'.format(quote[:40] or "空")
-    return pos, quote[1:-1], None
+    if not quote:
+        return None, None, "摘抄为空：`=>` 右侧没有内容，摘抄须为定位处的连续原文"
+    return pos, quote, None
 
 
 def core_quote(q):
@@ -270,8 +270,6 @@ def check_anchor(anchor, roots):
     if err:
         return err
     core = core_quote(quote)
-    if not core:
-        return "摘抄为空：`=>` 右侧双引号之间没有内容，摘抄须为定位处的连续原文"
     core_n = norm(core)
 
     mx = XLSX_POS.match(pos)
@@ -313,9 +311,9 @@ def check_anchor(anchor, roots):
             return "未找到原文文件：{}，请确认文件名逐字照抄原文且位于 --docs 根下".format(dp.group("file"))
         num = int(dp.group("num"))
         section = dp.group("section")
-        # 节标题是位置段里唯一的自由文本，含 #/"| 会破坏照抄边界；摘抄段无此限制
-        if section and any(ch in section for ch in ('#', '"', '|')):
-            return "DOCX 所在节标题不得含 #、半角双引号或竖线，收到标题：{}".format(section)
+        # 节标题是位置段里唯一的自由文本，含 # 或 | 会破坏照抄边界；摘抄段无此限制
+        if section and any(ch in section for ch in ('#', '|')):
+            return "DOCX 所在节标题不得含 # 或竖线，收到标题：{}".format(section)
         reasons = []
         for path in cands:
             try:

@@ -179,7 +179,7 @@ def load_index_anchors(path):
         if m:
             anchors.extend((ln, a) for a in anchors_of(m.group(1)))
     if not anchors:
-        fatal(['resources-index 未解析到任何锚点：格式应为 `- 锚点：位置 => "摘抄"`，每条锚点独占一行'])
+        fatal(['resources-index 未解析到任何锚点：格式应为 `- 锚点：位置 => 摘抄`，每条锚点独占一行'])
     return anchors
 
 
