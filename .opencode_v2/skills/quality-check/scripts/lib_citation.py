@@ -25,20 +25,29 @@ def norm(s):
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+def preview(text, limit=80):
+    """截断定位处实际原文用于报错信息，模型对照摘抄即可直接修正，无需回读排查。"""
+    t = norm(text)
+    return t[:limit] + ("…" if len(t) > limit else "")
+
+
 def split_anchor(anchor):
+    """按第一个 `=>` 切分锚点为位置段与摘抄段，返回 (位置段, 摘抄段, 错误信息)。
+    位置段不得含 `=>`；摘抄段取 `=>` 后至锚点结束的全部内容，可原样含 `=>`、`#`、引号、竖线；
+    格式错误时前两项为 None，错误信息指明具体错在哪一环。"""
     a = anchor.strip()
     if "=>" not in a:
-        return None
-    pos, quote = a.rsplit("=>", 1)
+        return None, None, "锚点缺少 `=>` 分隔符：应为 位置 => 摘抄"
+    pos, quote = a.split("=>", 1)
     pos = pos.strip()
     quote = quote.strip()
-    if len(quote) < 2 or not (quote.startswith('"') and quote.endswith('"')):
-        return None
-    return pos, quote[1:-1]
+    if not quote:
+        return None, None, "摘抄为空：`=>` 右侧没有内容，摘抄须为定位处的连续原文"
+    return pos, quote, None
 
 
 def core_quote(q):
-    return q.strip().rstrip(".…")
+    return (q or "").strip()
 
 
 def as_list(value):
@@ -52,6 +61,26 @@ def as_list(value):
 
 def anchors_of(cell):
     return as_list(cell)
+
+
+def parse_anchor_cell(value):
+    """解析 TP/TC 备注锚点：字符串按 `;;` 拆分；数组逐项取，每项只能有一个锚点。"""
+    if value is None:
+        return [], "锚点为空"
+    if isinstance(value, str):
+        return as_list(value), None
+    if isinstance(value, list):
+        anchors = []
+        errors = []
+        for index, item in enumerate(value):
+            if not isinstance(item, str):
+                errors.append("备注[{}] 必须是字符串".format(index))
+            elif ";;" in item:
+                errors.append("备注[{}] 包含多个锚点；数组格式每个元素只能放一个锚点".format(index))
+            elif item.strip() not in ("", "-"):
+                anchors.append(item.strip())
+        return anchors, "；".join(errors) if errors else None
+    return [], "备注必须是字符串或数组"
 
 
 def json_table_with_lines(path):
@@ -183,7 +212,8 @@ def xlsx_rows(path, sheet):
                 rid = sh.get(R_ATTR)
                 break
         if rid is None:
-            raise ValueError("未找到Sheet：{}".format(sheet))
+            names = [norm(sh.get("name") or "") for sh in wb.iter(M_NS + "sheet")]
+            raise ValueError("未找到Sheet：{}，本文件现有Sheet：{}".format(sheet, "、".join(names)))
         rels_path = "xl/_rels/workbook.xml.rels"
         if rels_path not in zh.namelist():
             raise ValueError("损坏的xlsx：缺少rels")
@@ -233,20 +263,20 @@ def xlsx_rows(path, sheet):
 
 
 def check_anchor(anchor, roots):
-    parsed = split_anchor(anchor)
-    if parsed is None:
-        return "锚点格式非法：应为 位置 => \"摘抄\""
-    pos, quote = parsed
+    a = (anchor or "").strip()
+    if a.startswith("`") and a.endswith("`"):
+        return "整行锚点不得用反引号包裹，请去掉最外层反引号"
+    pos, quote, err = split_anchor(a)
+    if err:
+        return err
     core = core_quote(quote)
-    if not core:
-        return "摘抄为空"
     core_n = norm(core)
 
     mx = XLSX_POS.match(pos)
     if mx:
         cands = find_candidates(mx.group("file"), roots)
         if not cands:
-            return "未找到原文文件：{}".format(mx.group("file"))
+            return "未找到原文文件：{}，请确认文件名逐字照抄原文且位于 --docs 根下".format(mx.group("file"))
         sheet = mx.group("sheet")
         c1, c2 = mx.group("cell"), mx.group("cell2")
         reasons = []
@@ -268,18 +298,22 @@ def check_anchor(anchor, roots):
                 col, rn = m.group(1).upper(), int(m.group(2))
                 texts = [cells[col] for r, cells in rows if r == rn and col in cells]
                 loc = "{}#{}".format(sheet, c1)
-            if core_n and core_n in norm(" ".join(texts)):
+            joined = norm(" ".join(texts))
+            if core_n and core_n in joined:
                 return None
-            reasons.append("{}: {} 未匹配到摘抄".format(path, loc))
+            reasons.append("{}: {} 未匹配到摘抄，单元格实际内容：「{}」".format(path, loc, preview(joined)))
         return "；".join(reasons)
 
     dp = DOCX_POS.match(pos)
     if dp:
         cands = find_candidates(dp.group("file"), roots)
         if not cands:
-            return "未找到原文文件：{}".format(dp.group("file"))
+            return "未找到原文文件：{}，请确认文件名逐字照抄原文且位于 --docs 根下".format(dp.group("file"))
         num = int(dp.group("num"))
         section = dp.group("section")
+        # 节标题是位置段里唯一的自由文本，含 # 或 | 会破坏照抄边界；摘抄段无此限制
+        if section and any(ch in section for ch in ('#', '|')):
+            return "DOCX 所在节标题不得含 # 或竖线，收到标题：{}".format(section)
         reasons = []
         for path in cands:
             try:
@@ -288,10 +322,11 @@ def check_anchor(anchor, roots):
                 reasons.append("{}: 解析失败 {}".format(path, exc))
                 continue
             if num < 1 or num > len(paras):
-                reasons.append("{}: P{} 越界，共 {} 个非空段落".format(path, num, len(paras)))
+                reasons.append("{}: P{} 越界，本文档共 {} 个非空段落".format(path, num, len(paras)))
                 continue
-            if core_n not in norm(paras[num - 1][1]):
-                reasons.append("{}: P{} 内未匹配到摘抄".format(path, num))
+            ptext = norm(paras[num - 1][1])
+            if core_n not in ptext:
+                reasons.append("{}: P{} 未匹配到摘抄，段落实际内容：「{}」".format(path, num, preview(ptext)))
                 continue
             owner = docx_section_title(paras, num - 1)
             if section is not None and norm(section):
@@ -299,7 +334,7 @@ def check_anchor(anchor, roots):
                     reasons.append("{}: P{} 所在节为「{}」，锚点标题「{}」不匹配".format(path, num, owner or "封面区", section))
                     continue
             elif owner:
-                reasons.append("{}: P{} 在「{}」节内，锚点缺所在节标题".format(path, num, owner))
+                reasons.append("{}: P{} 在「{}」节内，锚点缺所在节标题，应写为 P{}#{}".format(path, num, owner, num, owner))
                 continue
             return None
         return "；".join(reasons)
@@ -311,24 +346,32 @@ def check_anchor(anchor, roots):
         end = int(m.group("end") or start)
         cands = find_candidates(fname, roots)
         if not cands:
-            return "未找到原文文件：{}".format(fname)
+            return "未找到原文文件：{}，请确认文件名逐字照抄原文且位于 --docs 根下".format(fname)
         if start < 1 or end < start:
-            return "行区间非法：{}".format(pos)
+            return "行区间非法：{}，须满足 1 ≤ 起始行 ≤ 结束行 ≤ 总行数".format(pos)
         reasons = []
         for path in cands:
             lines = read_lines(path)
             if end > len(lines):
-                reasons.append("{}: 行{}越界（共{}行）".format(path, end, len(lines)))
+                reasons.append("{}: 行{}越界，本文件共 {} 行".format(path, end, len(lines)))
                 continue
-            piece = " ".join(lines[start - 1 : end])
-            if core_n and core_n in norm(piece):
+            piece = norm(" ".join(lines[start - 1 : end]))
+            if core_n and core_n in piece:
                 return None
-            reasons.append("{}: 行{}-{}内未匹配到摘抄".format(path, start, end))
+            reasons.append("{}: 行{}-{}未匹配到摘抄，行实际内容：「{}」".format(path, start, end, preview(piece)))
         return "；".join(reasons)
 
-    if re.search(r"\.(pdf|ppt|pptx|doc|rtf|odt)\b", pos, re.IGNORECASE):
+    if re.search(r"\.(pdf|ppt|pptx|doc|xls|rtf|odt)\b", pos, re.IGNORECASE):
         return "原文类型不支持，请升级为澄清：{}".format(pos)
-    return "锚点位置格式不识别：{}".format(pos)
+    # 扩展名合法但位置段语法不符，按类型给出正确写法，避免模型回猜格式
+    low = pos.lower()
+    if ".docx" in low:
+        return "docx 位置段格式非法：应为 文件名.docx:P段落号#所在节标题，收到：{}".format(pos)
+    if ".xlsx" in low:
+        return "xlsx 位置段格式非法：应为 文件名.xlsx:Sheet名#单元格，收到：{}".format(pos)
+    if re.search(r"\.(md|txt|csv)\b", low):
+        return "行号段格式非法：应为 文件名:起始行-结束行 或 文件名:起始行，收到：{}".format(pos)
+    return "锚点位置段无法识别：{}，原文类型仅支持 md/txt/csv、docx、xlsx，格式见 quality-check【锚点格式】".format(pos)
 
 
 def parse_md_tables(text):
