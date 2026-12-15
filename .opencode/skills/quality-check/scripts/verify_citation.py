@@ -28,22 +28,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from lib_citation import (
     anchors_of,
-    as_list,
     broken_table_rows,
     check_anchor,
     json_table_with_lines,
     norm,
+    parse_anchor_cell,
     parse_md_tables,
     table_fragment_count,
     table_with_columns,
 )
 
 TP_REQUIRED = ["AI测试点编号", "系统功能", "测试点", "类型", "测试维度", "所属小类", "用例展开重点", "依据类型", "备注"]
-TC_REQUIRED = ["AI用例编号", "系统", "系统功能", "测试点", "用例名称", "优先级", "用例类型", "测试方法", "前置条件", "测试数据", "测试步骤", "预期结果", "依据类型", "备注"]
-# name 字段命名规则：tp 文件为 功能号-TP，tc 文件为 功能号-TC（与 workflow【清单结构】一致）
-TP_NAME = re.compile(r"^[^-]+-TP$")
-TC_NAME = re.compile(r"^[^-]+-TC$")
-CLAR_REQUIRED = ["编号", "来源", "问题", "影响面", "默认建议", "答复", "状态"]
+# 需求两列 headers 恒含，机验只校验列存在；列值来自 briefing 需求信息小节，不校验
+TC_REQUIRED = ["AI用例编号", "系统", "系统功能", "测试点", "用例名称", "优先级", "用例类型", "测试方法", "前置条件", "测试数据", "测试步骤", "预期结果", "依据类型", "备注", "需求分组名称", "需求名称", "是否可入库", "是否删除"]
+# 是否可入库/是否删除 为枚举列（是/否），本场景默认 是/否；机验只校验取值在枚举内，不锁固定值
+TC_YESNO_COLS = ("是否可入库", "是否删除")
+TC_YESNO = {"是", "否"}
+# name 只要求非空字符串；建议写 业务功能编号-业务功能名称，无编号时只写功能名称
+# 澄清台账公共列，新旧表头一致；编号列两种写法都接受（澄清编号/编号）
+CLAR_REQUIRED = ["问题", "影响面", "默认建议", "答复", "状态"]
+CLAR_ID_KEYS = ("澄清编号", "编号")
 OUT_NAME = re.compile(r"^citation-result.*\.json$")
 INDEX_ANCHOR_LINE = re.compile(r'^\s*[-*]\s*锚点\s*[:：]\s*(.+)$')
 # 功能文件命名约定 tp-{功能号}.json / tc-{功能号}.json，取末段横线分隔的功能号作 TP↔TC 配对键
@@ -70,8 +74,20 @@ TP_DIMENSIONS = {
     "可靠性与稳定性": {"故障恢复", "健壮性"},
 }
 TP_TYPES = {"功能级", "场景级"}
-# 测试方法六枚举（《通用测试方法论》「六、方法选型决策指南」，单值白名单）
-TC_METHODS = {"等价类+边界值", "决策表", "状态迁移", "场景法", "正交实验", "错误推测"}
+# 维度名归一：剥掉尾部括号后缀后比对，短名（界面与体验）与全名（界面与体验（UI/UX））双向兼容
+DIM_SUFFIX = re.compile(r"[（(][^（）()]*[)）]\s*$")
+
+
+def dim_canon_key(dim):
+    core = DIM_SUFFIX.sub("", (dim or "").strip()).strip()
+    if not core:
+        return None
+    for key in TP_DIMENSIONS:
+        if key == dim or DIM_SUFFIX.sub("", key).strip() == core:
+            return key
+    return None
+# 测试方法白名单（《通用测试方法论》「六、方法选型决策指南」，单值；等价类与边界值拆写单值同样合法）
+TC_METHODS = {"等价类+边界值", "等价类", "边界值", "决策表", "状态迁移", "场景法", "正交实验", "错误推测"}
 # TC 优先级与用例类型枚举（test-case-workflow【字段要求】）
 TC_PRIORITIES = {"高", "中", "低"}
 TC_KINDS = {"流程用例", "功能用例"}
@@ -110,7 +126,7 @@ def load_rows(path, required, kind):
     return rows, warns
 
 
-def load_json_rows(path, required, name_pat, kind, suffix):
+def load_json_rows(path, required, kind):
     """读取表格化 JSON 清单（TP/TC 产物），结构非法即致命错误；单元格值按 headers 还原为字典。
     返回 (条目字典数组, 条目行号列表)。"""
     if not path:
@@ -120,8 +136,6 @@ def load_json_rows(path, required, name_pat, kind, suffix):
     name, headers, rows, marks, err = json_table_with_lines(path)
     if err:
         fatal(["{} {}：{}".format(kind, err, path)])
-    if not name_pat.match(name):
-        fatal(["{} name 命名非法：{}（应为 功能号-{}）".format(kind, name, suffix)])
     missing = [c for c in required if c not in headers]
     if missing:
         fatal(["{} headers 缺少必需字段：{}".format(kind, "、".join(missing))])
@@ -158,12 +172,12 @@ def load_index_anchors(path):
     if not text.strip():
         fatal(["resources-index 文件为空：{}".format(path)])
     anchors = []
-    for line in text.splitlines():
+    for ln, line in enumerate(text.splitlines(), 1):
         m = INDEX_ANCHOR_LINE.match(line)
         if m:
-            anchors.extend(anchors_of(m.group(1)))
+            anchors.extend((ln, a) for a in anchors_of(m.group(1)))
     if not anchors:
-        fatal(["resources-index 未解析到任何锚点（格式应为 `- 锚点：文件名:起始行-结束行 => \"摘抄\"`）"])
+        fatal(['resources-index 未解析到任何锚点：格式应为 `- 锚点：位置 => 摘抄`，每条锚点独占一行'])
     return anchors
 
 
@@ -180,6 +194,21 @@ def check_basis_type(row, record, clar_set, has_clar, failures, summary, counter
             summary[counter_key] += 1
         return
     failures.append({"record": record, "field": "依据类型", "anchor": basis or "(空)", "reason": "依据类型非法（仅 原文依据/澄清依据(C-编号)/补充条目，单值）"})
+
+
+def check_remark_anchors(value, record, docs, failures, summary):
+    anchors, format_error = parse_anchor_cell(value)
+    if format_error:
+        failures.append({"record": record, "field": "备注", "anchor": str(value), "reason": format_error})
+        return
+    if not anchors:
+        failures.append({"record": record, "field": "备注", "anchor": "-", "reason": "备注锚点为空（每条 TP/TC 须有证明对象存在的原文锚点；补充条目同样不得虚构字段/功能）"})
+        return
+    for anchor in anchors:
+        summary["checks"] += 1
+        reason = check_anchor(anchor, docs)
+        if reason:
+            failures.append({"record": record, "field": "备注", "anchor": anchor, "reason": reason})
 
 
 def main():
@@ -212,11 +241,11 @@ def main():
     if args.index:
         idx_anchors = load_index_anchors(args.index)
         summary["index_anchors"] = len(idx_anchors)
-        for a in idx_anchors:
+        for ln, a in idx_anchors:
             summary["checks"] += 1
             reason = check_anchor(a, docs)
             if reason:
-                failures.append({"record": "resources-index", "field": "锚点", "anchor": a, "reason": reason})
+                failures.append({"record": "resources-index L{}".format(ln), "field": "锚点", "anchor": a, "reason": reason})
 
     clar_set = set()
     has_clar = False
@@ -225,8 +254,10 @@ def main():
         warnings.extend(w)
         if crows is not None:
             has_clar = True
+            if crows and not any(k in crows[0] for k in CLAR_ID_KEYS):
+                fatal(["clarifications 表头缺少必需列，需要：{}".format("或".join(CLAR_ID_KEYS))])
             for r in crows:
-                cid = (r.get("编号") or "").strip()
+                cid = (r.get("澄清编号") or r.get("编号") or "").strip()
                 if cid:
                     clar_set.add(cid)
 
@@ -234,7 +265,7 @@ def main():
         for path in args.tp:
             tag = file_tag(path)
             fname = os.path.basename(path)
-            tp_rows, marks = load_json_rows(path, TP_REQUIRED, TP_NAME, "TP清单", "TP")
+            tp_rows, marks = load_json_rows(path, TP_REQUIRED, "TP清单")
             summary["tp_rows"] += len(tp_rows)
             entry_lines[fname] = {
                 str(r.get("AI测试点编号", "")).strip(): ln
@@ -253,29 +284,20 @@ def main():
                     continue
                 seen.add(tid)
                 idx[tid] = {"name": (r.get("测试点") or "").strip(), "func": (r.get("系统功能") or "").strip(), "tc_count": 0, "record": record}
-                anc = [a for a in anchors_of(r.get("备注")) if a not in ("-", "")]
-                if not anc:
-                    failures.append({"record": record, "field": "备注", "anchor": "-", "reason": "备注锚点为空（每条 TP 须有证明对象存在的原文锚点；补充条目同样不得虚构字段/功能）"})
-                for a in anc:
-                    summary["checks"] += 1
-                    reason = check_anchor(a, docs)
-                    if reason:
-                        failures.append({"record": record, "field": "备注", "anchor": a, "reason": reason})
+                check_remark_anchors(r.get("备注"), record, docs, failures, summary)
                 check_basis_type(r, record, clar_set, has_clar, failures, summary, "tp_methodology")
                 dim = (r.get("测试维度") or "").strip()
                 sub = (r.get("所属小类") or "").strip()
-                if dim not in TP_DIMENSIONS:
-                    failures.append({"record": record, "field": "测试维度", "anchor": dim or "(空)", "reason": "测试维度非法（须为《测试维度定义》「一、大类与测试维度总览」维度枚举，单值）"})
+                dim_key = dim_canon_key(dim)
+                if dim_key is None:
+                    failures.append({"record": record, "field": "测试维度", "anchor": dim or "(空)", "reason": "测试维度非法（合法值：{}；括号后缀可省略，单值）".format("、".join(sorted(TP_DIMENSIONS)))})
                 elif not sub:
                     failures.append({"record": record, "field": "所属小类", "anchor": "(空)", "reason": "所属小类为空（须填写小类层，单值）"})
-                elif sub not in TP_DIMENSIONS[dim]:
-                    failures.append({"record": record, "field": "所属小类", "anchor": sub, "reason": "所属小类 {} 不属于测试维度 {} 的合法小类集".format(sub, dim)})
+                elif sub not in TP_DIMENSIONS[dim_key]:
+                    failures.append({"record": record, "field": "所属小类", "anchor": sub, "reason": "所属小类 {} 不属于测试维度 {} 的合法小类集（可选：{}）".format(sub, dim_key, "、".join(sorted(TP_DIMENSIONS[dim_key])))})
                 tp_type = (r.get("类型") or "").strip()
                 if tp_type not in TP_TYPES:
                     failures.append({"record": record, "field": "类型", "anchor": tp_type or "(空)", "reason": "类型非法（仅 功能级/场景级）"})
-                focus = as_list(r.get("用例展开重点"))
-                if not focus:
-                    failures.append({"record": record, "field": "用例展开重点", "anchor": "-", "reason": "用例展开重点为空（须填写可独立判定的展开分支；项数仅作展开充分性建议，见 test-point-workflow「落盘模板」）"})
 
     if args.tc:
         # TC 关联校验依赖同功能标识的 TP 文件，缺对即用法错误
@@ -288,7 +310,7 @@ def main():
             tag = file_tag(path)
             fname = os.path.basename(path)
             idx = tp_index[tag]
-            tc_rows, marks = load_json_rows(path, TC_REQUIRED, TC_NAME, "TC清单", "TC")
+            tc_rows, marks = load_json_rows(path, TC_REQUIRED, "TC清单")
             summary["tc_rows"] += len(tc_rows)
             entry_lines[fname] = {
                 str(r.get("AI用例编号", "")).strip(): ln
@@ -314,6 +336,10 @@ def main():
                 kind = (r.get("用例类型") or "").strip()
                 if kind not in TC_KINDS:
                     failures.append({"record": record, "field": "用例类型", "anchor": kind or "(空)", "reason": "用例类型非法（仅 流程用例/功能用例，单值）"})
+                for col in TC_YESNO_COLS:
+                    val = (r.get(col) or "").strip()
+                    if val not in TC_YESNO:
+                        failures.append({"record": record, "field": col, "anchor": val or "(空)", "reason": "{}须为枚举值 是/否".format(col)})
                 ref_raw = (r.get("测试点") or "").strip()
                 ref, _, name_seg = ref_raw.partition(" ")
                 ref = ref.strip()
@@ -335,15 +361,8 @@ def main():
                         failures.append({"record": record, "field": "系统功能", "anchor": sys_func, "reason": "系统功能与主 TP {} 的不一致".format(ref)})
                 m = (r.get("测试方法") or "").strip()
                 if m not in TC_METHODS:
-                    failures.append({"record": record, "field": "测试方法", "anchor": m or "(空)", "reason": "测试方法非法（六枚举：等价类+边界值/决策表/状态迁移/场景法/正交实验/错误推测，单值）"})
-                anc = [a for a in anchors_of(r.get("备注")) if a not in ("-", "")]
-                if not anc:
-                    failures.append({"record": record, "field": "备注", "anchor": "-", "reason": "备注锚点为空（每条 TC 须有证明对象存在的原文锚点；补充条目同样不得虚构字段/功能）"})
-                for a in anc:
-                    summary["checks"] += 1
-                    reason = check_anchor(a, docs)
-                    if reason:
-                        failures.append({"record": record, "field": "备注", "anchor": a, "reason": reason})
+                    failures.append({"record": record, "field": "测试方法", "anchor": m or "(空)", "reason": "测试方法非法（枚举：等价类+边界值/等价类/边界值/决策表/状态迁移/场景法/正交实验/错误推测，单值）"})
+                check_remark_anchors(r.get("备注"), record, docs, failures, summary)
                 check_basis_type(r, record, clar_set, has_clar, failures, summary, "tc_methodology")
                 if re.fullmatch(r"TP-\d+", ref):
                     dup_key = (ref, dup_field(r.get("测试数据")), dup_field(r.get("测试步骤")), dup_field(r.get("预期结果")))
