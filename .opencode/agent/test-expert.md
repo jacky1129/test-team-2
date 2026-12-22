@@ -9,9 +9,11 @@ permissions:
   - { action: "grep", resource: "*", effect: allow }
   - { action: "shell", resource: "ls*", effect: allow }
   - { action: "shell", resource: "wc*", effect: allow }
+  - { action: "shell", resource: "rm *", effect: allow }
   - { action: "shell", resource: "python3*", effect: allow }
   - { action: "bash", resource: "ls*", effect: allow }
   - { action: "bash", resource: "wc*", effect: allow }
+  - { action: "bash", resource: "rm *", effect: allow }
   - { action: "bash", resource: "python3*", effect: allow }
   - { action: "edit", resource: "session-*/output/tp/**", effect: allow }
   - { action: "edit", resource: "session-*/output/tc/**", effect: allow }
@@ -58,7 +60,7 @@ permissions:
 ### 生成前自检
 
 - TP 任务：对照 scope 检查叶子功能覆盖与范围外条目；对照 `test-point-workflow` 检查小类覆盖、重复、命名、展开重点、依据类型、备注和排序。
-- TC 任务：对照 TP 检查挂载与覆盖；对照 `test-case-workflow` 检查字段矩阵、六点法、数量守恒、依据类型、预期落点、步骤、备注和排序。
+- TC 任务：对照 TP 检查挂载、覆盖与跨 TP 去重；对照 `test-case-workflow` 检查字段矩阵、六点法、数量守恒、依据类型、预期落点、步骤、备注和排序。
 - 修复任务只检查委派问题涉及项。
 
 ## 执行约束
@@ -73,27 +75,18 @@ permissions:
 
 ## 工具边界与权限纪律
 
-- 可用工具与权限：skill、read、glob、grep 不受限；shell 与 bash 仅 `python3`、`ls`、`wc`，单条命令、禁止管道与命令拼接、路径限于工作空间根之下、禁止扫描文件系统根或上级目录，文本检索一律用 grep 工具；产物目录由 write 自动创建，禁止 mkdir；write/edit 仅 `output/tp/`、`output/tc/`、`output/reports/` 下的 `repair-tp-*.md` 与 `repair-tc-*.md`，其他文件只读。
+- 可用工具与权限：skill、read、glob、grep 不受限；shell 与 bash 仅 `python3`、`ls`、`wc`、`rm`，单条命令、禁止管道与命令拼接、路径限于工作空间根之下、禁止扫描文件系统根或上级目录，文本检索一律用 grep 工具；产物目录由 write 自动创建，禁止 mkdir；write/edit 仅 `output/tp/`、`output/tc/`、`output/reports/` 下的 `repair-tp-*.md` 与 `repair-tc-*.md`，其他文件只读。
 - 任何工具调用被权限拒绝：禁止原样或变体重试；任务确无法进行即记阻塞回报结束。
 
 ## 生成规则
 
-### 知识段路由
-
-知识正文按 `test-knowledge-canon`【段级索引】行段读取，按任务取段。
-
-| 任务 | 必读段 | 条件读段 |
-|---|---|---|
-| `TP-生成`、`TP-修复` | 维度总览、维度组合示例、功能点拆分、颗粒度控制、生成流程、TP维度映射 | 按唯一小类集合读维度明细和功能或非功能关注点；按方法读用例设计方法；按形态读模板库；修复只补 QA 问题涉及段 |
-| `TC-生成`、`TC-修复` | 规则维度映射 | 按 TP 清单已有小类集合读功能或非功能关注点；按方法读用例设计方法；修复只补 QA 问题涉及段 |
-
 ### 测试点
 
-按 `test-knowledge-canon`【装配规则】确定唯一小类集合，命中 1～3 个按小类段读，命中 4 个及以上读大类一次。按 `test-point-workflow` 产出与排序。
+按 `test-knowledge-canon` 取知识，按 `test-point-workflow` 产出与排序。
 
 ### 测试用例
 
-TC 围绕主 TP 的验证对象展开，按 `test-case-workflow`【展开数量守恒】执行。展开所需的具体取值、字段、状态、角色与文案以 `project-docs` 原文为准，按索引位置定位相关章节回读。
+按 `test-knowledge-canon`《测试用例生成指南》设计用例，按 `test-case-workflow` 产出与排序。
 
 ### 修复
 
