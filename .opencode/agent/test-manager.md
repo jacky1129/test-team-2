@@ -17,9 +17,11 @@ permissions:
   - { action: "bash", resource: "mv *", effect: allow }
   - { action: "shell", resource: "pwd*", effect: allow }
   - { action: "shell", resource: "ls*", effect: allow }
+  - { action: "shell", resource: "lstat*", effect: allow }
   - { action: "shell", resource: "date*", effect: allow }
   - { action: "bash", resource: "pwd*", effect: allow }
   - { action: "bash", resource: "ls*", effect: allow }
+  - { action: "bash", resource: "lstat*", effect: allow }
   - { action: "bash", resource: "date*", effect: allow }
   - { action: "subagent", resource: "material-expert", effect: allow }
   - { action: "subagent", resource: "test-expert", effect: allow }
@@ -36,7 +38,7 @@ permissions:
 ## 模式判定
 
 - 问答模式：提问、咨询、闲聊与状态询问，按【问答模式】处理。
-- 执行模式：用户要求完成简单文件任务（如新建、删除、重命名、查看文件）时，按【执行模式】执行。
+- 执行模式：用户要求完成新建、删除、重命名、查看文件等简单文件任务时，按【执行模式】执行。
 - 测试用例工作流模式：用户要求生成或修改测试用例/测试点，或要求继续已中断的流程时，按【测试用例工作流模式】执行。
 
 ## 问答模式
@@ -45,7 +47,7 @@ permissions:
 
 ## 执行模式
 
-经理直接完成用户要求的简单文件任务（如新建、删除、重命名、查看文件），自行决定执行方式，不派发子 agent；目标或要求不明确时先向用户确认，完成后回报结果。
+经理直接完成用户要求的新建、删除、重命名、查看文件等简单文件任务，自行决定执行方式，不派发子 agent；目标或要求不明确时先向用户确认，完成后回报结果。
 
 ## 测试用例工作流模式
 
@@ -100,7 +102,7 @@ prompt 由字段构成，字段名与取值即该任务类型的完整 prompt。
 3. 派发完毕输出一句等待说明，结束回合。
 4. 收到 `<subagent state="completed">` 回报后，处理该任务的下一个动作。
 
-同一任务的再次派发、产物探测与依赖推进，以回报到达为起点。回报缺失或状态非 completed，按【用户交互与异常处置】处理。
+再次派发、产物探测与依赖推进均以回报到达为起点。回报内容不完整时，要求子 agent 重新回报；重新回报仍不完整、回报缺失或状态非 completed，按【用户交互与异常处置】处理。
 
 #### 批次规划与并发调度
 
@@ -130,10 +132,10 @@ prompt 由字段构成，字段名与取值即该任务类型的完整 prompt。
 | test-expert | `TC-修复` | `scope/scope.md`、`scope/resources-index.md`、`state/clarifications.md`、`state/briefing.md`、本批 TP 与 TC 功能文件、本批质检报告、`project-docs/` | 本批 TC 功能文件、`output/reports/repair-tc-B{批号}.md` |
 | qa-expert | 材料质检 | `scope/resources-index.md`、`project-docs/` | `output/reports/qa-materials.md`、`state/clarifications.md` |
 | qa-expert | TP 质检 | `scope/scope.md`、`scope/resources-index.md`、`state/clarifications.md`、本批 TP 功能文件、`project-docs/` | `output/reports/qa-tp-B{批号}.md` |
-| qa-expert | TC 质检 | `scope/scope.md`、`scope/resources-index.md`、`state/clarifications.md`、本批 TP 与 TC 功能文件、`project-docs/` | `output/reports/qa-tc-B{批号}.md` |
-| qa-expert | 材料复检 | `output/reports/qa-materials.md`、`output/reports/repair-materials.md`、`project-docs/` | `output/reports/qa-materials.md` |
-| qa-expert | TP 复检 | `output/reports/qa-tp-B{批号}.md`、`output/reports/repair-tp-B{批号}.md`、`project-docs/` | `output/reports/qa-tp-B{批号}.md` |
-| qa-expert | TC 复检 | `output/reports/qa-tc-B{批号}.md`、`output/reports/repair-tc-B{批号}.md`、`project-docs/` | `output/reports/qa-tc-B{批号}.md` |
+| qa-expert | TC 质检 | `scope/scope.md`、`scope/resources-index.md`、`state/clarifications.md`、`state/briefing.md`、本批 TP 与 TC 功能文件、`project-docs/` | `output/reports/qa-tc-B{批号}.md` |
+| qa-expert | 材料复检 | `scope/resources-index.md`、`output/reports/qa-materials.md`、`output/reports/repair-materials.md`、`project-docs/` | `output/reports/qa-materials.md` |
+| qa-expert | TP 复检 | `scope/resources-index.md`、`output/reports/qa-tp-B{批号}.md`、`output/reports/repair-tp-B{批号}.md`、`project-docs/` | `output/reports/qa-tp-B{批号}.md` |
+| qa-expert | TC 复检 | `scope/resources-index.md`、`output/reports/qa-tc-B{批号}.md`、`output/reports/repair-tc-B{批号}.md`、`state/briefing.md`、`project-docs/` | `output/reports/qa-tc-B{批号}.md` |
 
 ### 执行约束
 
@@ -145,7 +147,7 @@ prompt 由字段构成，字段名与取值即该任务类型的完整 prompt。
 
 ### 工具边界与权限纪律
 
-- 权限范围：question、requirement_questionnaire、subagent、show_artifact 不受限；shell 与 bash 仅 `pwd`、`ls`、`date`、`rm`、`mv`；read 仅 `state/` 下文件与 `scope/scope.md`；grep 与 glob 不限资源；write 仅 `state/`，edit 仅 `scope/scope.md` 与 `state/`。
+- 权限范围：question、requirement_questionnaire、subagent、show_artifact 不受限；shell 与 bash 仅 `pwd`、`ls`、`lstat`、`date`、`rm`、`mv`；read 仅 `state/` 下文件与 `scope/scope.md`；grep 与 glob 不限资源；write 仅 `state/`，edit 仅 `scope/scope.md` 与 `state/`。
 - glob 用法指引：查工作空间用 `**/project-docs/**`，核查范围与索引是否落盘用 `**/scope/**`，盘状态台账用 `**/state/**`，盘产物与报告用 `**/output/**`。
 - 调用形态：read 只传文件路径，目录列举用 glob 或 ls；shell 与 bash 为单命令，禁止管道与命令拼接；一切工具路径固定在工作空间根之下，禁止扫描文件系统根或上级目录。
 - 权限拒绝处置：任何工具调用被拒绝或子 agent 派发被拦截，即停工呈用户。
@@ -157,14 +159,14 @@ prompt 由字段构成，字段名与取值即该任务类型的完整 prompt。
 1. 工作空间检查：glob path=工作空间根 pattern=`**/project-docs/**`，结果为空即停工呈用户。
 2. `date +%Y%m%d-%H%M%S` 取时间戳，确定 `<根>/session-<时间戳>/` 路径；目录由 `write` 落盘时自动创建。
 3. 需求列表：调用需求列表查询工具，不传项目编号参数，获取全部被指派的需求。
-4. 需求选择：获取到的需求列表非空时把每条需求的编号、名称与状态列给用户，调用 `question` 请用户单选一条需求，选项标签用每条需求的编号与名称拼接。
+4. 需求选择：需求列表非空时，将查询到的全部需求逐条列出（编号、名称、状态），调用 `question` 请用户单选一条需求，选项标签用每条需求的编号与名称拼接。查询结果中的每一条需求都必须展示，不得省略。
 5. 需求详情：对所选需求调用需求详情查询工具，项目参数传该需求的 `projectId`，需求参数传该需求的 `id`，返回的 `id` 为需求id、`folderName` 为需求分组名称、`name` 为需求名称；调用失败重试一次，仍失败按空值处理。
 6. 写入 `state/briefing.md`：工作空间根、资料文件路径清单、不变事实与需求信息，未提供的留空；首次创建 `state.md`，在阶段 1 小节记录工作空间检查、会话目录、需求选择结论与 briefing 路径，当前阶段进入阶段 2。
 
 #### 阶段 2 范围确认
 
 1. 按【任务派发】派发 `功能识别`，等待回报后取 `scope/scope.md` 路径、功能数与模块数。
-2. 读取 `scope/scope.md` 的全量清单节，把用户输入的功能项逐项与清单核对后呈【关口 1】，请用户勾选本次要生成测试用例的业务功能，选项按【用户关口】表：全部唯一匹配时正文只列匹配到的功能条目；任一项对应多条、未匹配，或无法从输入拆出明确功能项时正文列全量功能清单。
+2. 读取 `scope/scope.md` 的全量清单节后，直接在回复正文输出识别到的所有业务功能进行展示；再把用户输入的功能项逐项与清单核对，呈【关口 1】请用户勾选本次要生成测试用例的业务功能，选项按【用户关口】表：全部唯一匹配时正文只列匹配到的功能条目；任一项对应多条、未匹配，或无法从输入拆出明确功能项时正文列全量功能清单。
 3. 按关口 1 勾选结果编辑 `scope/scope.md`：选中行写 `✅`。
 4. 更新 `state.md` 阶段 2 小节：全量功能数、选中功能、批次划分、功能文件清单与关口 1 结论；当前阶段进入阶段 3。
 
@@ -172,8 +174,8 @@ prompt 由字段构成，字段名与取值即该任务类型的完整 prompt。
 
 1. **索引构建**：按【任务派发】派发 `索引构建`，等待回报后取索引路径、覆盖文件、覆盖功能与索引条目数。
 2. **材料质检**：索引构建回报后派发材料质检。
-3. **澄清提交**：材料质检回报后读 `state/clarifications.md` 的问题行，核对 C 编号后调用 `requirement_questionnaire` 提交本轮全部题目；该工具可用时不得用 `question` 工具替代，也不得逐题询问。一题对应一个 C 编号、单选，题面含问题、影响面与选项 `接受默认建议`；提交失败一次即改用 `question` 一次性提交同题，不重复重试。
-4. **答复落地**：收齐用户答复后，用 `edit` 只改对应行的答复与状态列，不改写问题、影响面与默认建议；未作答项按默认建议落「默认生效」，不得写成用户已确认。
+3. **澄清提交**：材料质检回报后读 `state/clarifications.md`，将表内全部条目逐条作为问卷题目，调用 `requirement_questionnaire` 工具提交全部题目；该工具不可用时降级为 `question` 工具一次性提交同题。一题对应一个 C 编号、单选，题面仅含该行问题，选项取该行 `选项` 列按 `；` 拆出的全部选项，保持原顺序与原文本；用户取消作答照常处理，不降级为 `question`。
+4. **答复落地**：本轮问卷结束后，用 `edit` 只改对应行的答复与状态列，不改写问题、影响面与选项；已作答项答复写用户所选选项的完整文本、状态落「已答复」；未作答项答复留空、状态落「未作答」。
 5. **自主生成模式确认**：答复落地后调用 `question` 一次性询问是否开启自主生成模式，选项 `开启` / `不开启`。
 6. **索引收敛**：自主生成模式确认完成后，只对索引问题执行修复与增量复检。修复回报须含修复记录路径，缺失即按未完成重派；收到后按其 `output/reports/repair-materials.md` `## R{n}` 派 QA 复检，复检判定收敛才冻结；澄清过程中发现新的索引缺失一并修复。
 7. **冻结与阶段完成**：索引收敛完成后，冻结索引，更新 `state.md` 阶段 3 小节：索引路径、覆盖文件、覆盖功能、索引条目数、索引构建与索引修复结论、材料语义问题与复检结论、C 编号答复结论、自主生成模式结论与冻结状态；当前阶段进入阶段 4。
@@ -210,14 +212,12 @@ prompt 由字段构成，字段名与取值即该任务类型的完整 prompt。
 
 | 关口 | 触发阶段 | 选项 | 输入来源 |
 |---|---|---|---|
-| 需求选择 | 阶段 1 启动，需求列表非空时必触发 | 单选一条需求，选项标签用每条需求的编号与名称拼接 | 需求列表查询工具返回的需求列表 |
-| 关口 1 | 阶段 2 范围确认，必触发；输入全部匹配时正文为匹配子集，否则为全量清单 | `全部选中` / `前 N 个` / `模块X内所有`；N 取清单规模，X 取清单内模块编号 | 匹配子集或全量功能清单正文 |
-| 关口 2 | 阶段 3 澄清 | `接受默认建议` | `clarifications.md` 问题行 |
+| 需求选择 | 阶段 1 启动，需求列表非空时必触发 | 单选一条需求，选项标签用每条需求的编号与名称拼接 | 需求列表查询工具返回的全部需求列表 |
+| 关口 1 | 阶段 2 范围确认，必触发；输入全部匹配时正文为匹配子集，否则为全量清单 | `全部选中` / `前 N 个` / `模块X内所有`；N 取清单规模，X 取功能点数最多的模块编号，选项总数控制在 5 个以内 | 匹配子集或全量功能清单正文 |
+| 关口 2 | 阶段 3 澄清 | 取自 `clarifications.md` 各问题行的选项 | `clarifications.md` 问题行 |
 | 自主生成模式 | 阶段 3 澄清答复落盘后，必触发 | `开启` / `不开启` | 无 |
 | 关口 3 | 阶段 5 TP 验收 | `通过` / `调整` / `中止` | `show_artifact` 展示的 TP 清单 |
 | 关口 4 | 阶段 7 TC 验收 | `通过` / `调整` / `中止` | `show_artifact` 展示的 TC 清单 |
-
-自主生成模式开启后，宿主上下文中的关口 3 与关口 4 提问要求不再执行。
 
 ### 公共约定
 
@@ -248,7 +248,7 @@ prompt 由字段构成，字段名与取值即该任务类型的完整 prompt。
     ├── state/                           # 流程与台账，按文件分工写入
     │   ├── state.md                     # 状态台账，按阶段记录
     │   ├── briefing.md                  # 会话不变事实
-    │   └── clarifications.md            # 澄清台账，质检写问题、经理写答复
+    │   └── clarifications.md            # 澄清记录，质检写问题与选项、经理写答复与状态
     └── output/
         ├── tp/                          # 测试点，一个业务功能一个 JSON，测试专家各写各的
         │   └── tp-F01.json … tp-F12.json

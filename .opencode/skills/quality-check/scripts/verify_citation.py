@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""机验：校验锚点真实性、JSON 清单结构、值域、澄清引用与数量守恒。
+"""机验：校验锚点真实性、JSON 清单结构、值域、澄清引用与用例重复，并对用例数量给出提示。
 
 用法：
   python3 verify_citation.py --docs <原文根> [--docs <根2>] \
@@ -12,7 +12,7 @@
   --tc     TC 功能文件（output/tc/tc-{功能号}.json），可重复传本批多个功能；
            与 --tp 按文件名功能号配对做交叉校验，编号唯一性按文件内判定
   --clar   state/clarifications.md，校验 C 编号引用
-  --out    结果 JSON 落盘路径；省略则只打印到 stdout
+  --out    仅作命令标识；传入时文件名须匹配 citation-result*.json，结果只打印到 stdout，不落盘
 
 退出码：0 无失败 / 1 有失败 / 2 用法或致命错误。
 输出字段：ok、summary、failures、warnings、entry_lines（功能文件→编号→条目行号，
@@ -46,7 +46,7 @@ TC_YESNO_COLS = ("是否可入库", "是否删除")
 TC_YESNO = {"是", "否"}
 # name 只要求非空字符串；建议写 业务功能编号-业务功能名称，无编号时只写功能名称
 # 澄清台账公共列，新旧表头一致；编号列两种写法都接受（澄清编号/编号）
-CLAR_REQUIRED = ["问题", "影响面", "默认建议", "答复", "状态"]
+CLAR_REQUIRED = ["问题", "影响面", "选项", "答复", "状态"]
 CLAR_ID_KEYS = ("澄清编号", "编号")
 OUT_NAME = re.compile(r"^citation-result.*\.json$")
 INDEX_ANCHOR_LINE = re.compile(r'^\s*[-*]\s*锚点\s*[:：]\s*(.+)$')
@@ -60,7 +60,7 @@ def file_tag(path):
     m = FUNC_TAG.search(base)
     return m.group(1) if m else os.path.splitext(base)[0]
 
-# 测试维度 → 《测试维度定义》「二、测试维度明细」合法小类集（单值；维度-小类组合合法性机验依据）
+# 测试维度 → 《测试维度定义》「2 测试维度明细」合法小类集（单值；维度-小类组合合法性机验依据）
 TP_DIMENSIONS = {
     "基础功能": {"功能正确性", "字段校验", "业务规则", "异常与错误处理"},
     "业务流程": {"主流程", "分支流程", "状态流转", "流程衔接与回退"},
@@ -68,8 +68,6 @@ TP_DIMENSIONS = {
     "数据校验": {"数据正确性", "数据一致性", "数据隔离", "数据存储与持久化"},
     "权限控制": {"身份认证", "功能权限", "数据权限", "操作审计", "越权操作"},
     "接口 API 测试": {"接口契约", "参数校验", "业务逻辑", "异常处理"},
-    "性能": {"响应速度", "并发正确性"},
-    "安全": {"防攻击", "防泄露"},
     "兼容性与多端": {"环境与设备", "多端同步"},
     "可靠性与稳定性": {"故障恢复", "健壮性"},
 }
@@ -131,7 +129,7 @@ def load_json_rows(path, required, kind):
         return None, []
     if not os.path.isfile(path):
         fatal(["{} 文件不存在：{}".format(kind, path)])
-    name, headers, rows, marks, err = json_table_with_lines(path)
+    _name, headers, rows, marks, err = json_table_with_lines(path)
     if err:
         fatal(["{} {}：{}".format(kind, err, path)])
     missing = [c for c in required if c not in headers]
@@ -216,7 +214,7 @@ def main():
     ap.add_argument("--tc", action="append", help="TC 功能文件路径（tc-F{编号}.json），可重复")
     ap.add_argument("--index", help="scope/resources-index.md 路径")
     ap.add_argument("--clar", help="state/clarifications.md 路径")
-    ap.add_argument("--out", help="结果 JSON 输出路径（文件名须为 citation-result*.json）")
+    ap.add_argument("--out", help="仅作命令标识；传入时文件名须匹配 citation-result*.json，结果只打印到 stdout，不落盘")
     args = ap.parse_args()
 
     if args.out and not OUT_NAME.match(os.path.basename(args.out)):
@@ -300,7 +298,7 @@ def main():
     if args.tc:
         # TC 关联校验依赖同功能标识的 TP 文件，缺对即用法错误
         if not args.tp:
-            fatal(["TC 机验须同时传入对应 TP 功能文件（--tp）以校验关联与数量守恒"])
+            fatal(["TC 机验须同时传入对应 TP 功能文件（--tp）以校验关联与用例数量"])
         missing = sorted({file_tag(p) for p in args.tc} - set(tp_index))
         if missing:
             fatal(["以下 TC 文件缺少同功能标识的 TP 文件，请一并传入 --tp：{}".format("、".join(missing))])
@@ -371,26 +369,15 @@ def main():
                         "reason": "测试点/测试数据/测试步骤/预期结果四要素全同——保留一条，其余改为该 TP 独立分支（同值改名、伪边界等硬凑仍属语义检）",
                     })
 
+    # 用例数量提示：M=0 提示补用例，0<M<2 提示复核覆盖，均不判 failures
     if args.tc:
         for tag in sorted(tp_index):
             for tid in sorted(tp_index[tag]):
-                if (tag, tid) not in covered:
-                    warnings.append({"record": tp_index[tag][tid]["record"], "reason": "该 TP 无任何关联用例（覆盖缺口，需人工确认）"})
-
-    # 数量守恒：逐 TP 直属 TC 数 M >= 2；M=0 由覆盖缺口 warning 承载，不判 failures
-    if args.tp and args.tc:
-        for tag in sorted(tp_index):
-            for tid in sorted(tp_index[tag]):
                 entry = tp_index[tag][tid]
-                if 0 < entry["tc_count"] < 2:
-                    failures.append(
-                        {
-                            "record": entry["record"],
-                            "field": "用例数量",
-                            "anchor": "M={}".format(entry["tc_count"]),
-                            "reason": "直属用例仅 {} 条，少于下限 2 条——按 test-case-workflow「展开数量守恒」补齐，禁空壳充数".format(entry["tc_count"]),
-                        }
-                    )
+                if (tag, tid) not in covered:
+                    warnings.append({"record": entry["record"], "reason": "该测试点无直属用例，请复核用例覆盖是否全面"})
+                elif 0 < entry["tc_count"] < 2:
+                    warnings.append({"record": entry["record"], "reason": "该测试点直属用例仅 {} 条，请复核用例覆盖是否全面".format(entry["tc_count"])})
 
     summary["failures"] = len(failures)
     summary["warnings"] = len(warnings)

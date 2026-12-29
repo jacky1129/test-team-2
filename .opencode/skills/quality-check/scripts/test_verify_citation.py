@@ -78,9 +78,9 @@ A4 = 'prd1.md:11 => 配置 a => b 含 " 与 # 号'
 
 CLAR_TEXT = """# 澄清记录
 
-| 澄清编号 | 问题编号 | 问题 | 影响面 | 默认建议 | 答复 | 状态 |
+| 澄清编号 | 澄清类型 | 问题 | 影响面 | 选项 | 答复 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| C-01 | Q-M-R1-C01 | 状态口径 | F01 | 按 PRD | 接受默认建议 | 已答复 |
+| C-01 | 问题澄清 | 状态口径 | F01 | A. 按 PRD；B. 按 BRD | A. 按 PRD | 已答复 |
 """
 
 
@@ -292,19 +292,20 @@ class TestEndToEnd(Env):
         make_table(self.tc_path, "F01-新增风险", TC_HEADERS, self.tc_default_rows()[:2])
         code, payload = self.run_verify("--docs", self.docs, "--tp", self.tp_path, "--tc", self.tc_path, "--clar", self.clar)
         self.assertEqual(code, 0)
-        warns = [w["record"] for w in payload["warnings"] if "无任何关联用例" in w["reason"]]
+        warns = [w["record"] for w in payload["warnings"] if "无直属用例" in w["reason"]]
         self.assertTrue(any("TP-002" in r for r in warns))
         self.assertTrue(any("TP-003" in r for r in warns))
 
     def tc_default_rows(self):
         return read_rows(self.tc_path)
 
-    def test_single_tc_breaks_conservation(self):
+    def test_single_tc_warns(self):
         rows = self.tc_default_rows()[:1]
         make_table(self.tc_path, "F01-新增风险", TC_HEADERS, rows)
         code, payload = self.verify_tp_tc()
-        self.assertEqual(code, 1)
-        self.assertTrue(any(f["field"] == "用例数量" for f in payload["failures"]))
+        self.assertEqual(code, 0)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(any("TP-001" in w["record"] and "覆盖" in w["reason"] for w in payload["warnings"]))
 
     def test_blank_name_fatal(self):
         make_table(self.tp_path, "", TP_HEADERS, read_rows(self.tp_path))
